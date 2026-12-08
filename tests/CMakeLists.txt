@@ -17,7 +17,9 @@ add_executable(mqttw_tests
     test_basics.cpp
     test_topic.cpp
     test_config.cpp
-    test_client.cpp)
+    test_client.cpp
+    test_settings.cpp
+    test_json.cpp)
 
 target_link_libraries(mqttw_tests PRIVATE mqttw Catch2::Catch2)
 target_include_directories(mqttw_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -34,7 +36,8 @@ add_test(NAME unit COMMAND mqttw_tests)
 #   docker compose -f docker/compose.yml up -d
 #   cmake -S . -B build -DMQTTW_INTEGRATION_TESTS=ON && cmake --build build
 #   ctest --test-dir build -L integration -V
-add_executable(mqttw_integration test_main.cpp test_integration.cpp)
+add_executable(mqttw_integration test_main.cpp test_integration.cpp
+                               test_vault_integration.cpp)
 target_link_libraries(mqttw_integration PRIVATE mqttw Catch2::Catch2)
 target_include_directories(mqttw_integration PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

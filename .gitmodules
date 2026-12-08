@@ -1,0 +1,9 @@
+[submodule "external/jsonw"]
+	path = external/jsonw
+	url = https://github.com/elampros/jsonw.git
+[submodule "external/appconfig"]
+	path = external/appconfig
+	url = https://github.com/elampros/app-config-cxx.git
+[submodule "external/vault"]
+	path = external/vault
+	url = https://github.com/elampros/app-vault-cxx.git

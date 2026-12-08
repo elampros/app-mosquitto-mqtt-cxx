@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+# jsonw, appconfig and app-vault-cxx are submodules and are not optional, so
+# every job that compiles anything checks them out. nlohmann-json comes from the
+# distribution rather than being fetched, so a configure step touches the
+# network only when a runner image drops the package.
+env:
+  APT_PACKAGES: >-
+    libmosquitto-dev libjson-c-dev libcurl4-openssl-dev libssl-dev
+    nlohmann-json3-dev
+
 jobs:
   unit:
     name: ${{ matrix.compiler }}
@@ -15,11 +24,13 @@ jobs:
         compiler: [g++, clang++]
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmosquitto-dev
+          sudo apt-get install -y $APT_PACKAGES
 
       - name: Configure
         run: |
@@ -31,43 +42,54 @@ jobs:
       - name: Build
         run: cmake --build build -j
 
+      # No broker, no Vault, no network: the settings and the choice between the
+      # two password sources are covered here and not only where a Vault
+      # happens to be running.
       - name: Unit tests
         run: ctest --test-dir build --output-on-failure --no-tests=error
 
   integration:
-    name: against a broker
+    name: against a broker and a Vault
     runs-on: ubuntu-latest
-    services:
-      broker:
-        image: eclipse-mosquitto:2.0
-        ports:
-          - 1883:1883
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmosquitto-dev
+          sudo apt-get install -y $APT_PACKAGES
 
-      # The image needs a configuration file to listen to anything but
-      # localhost inside its own container, and a service container cannot be
-      # given a volume, so the broker is run by hand instead.
-      - name: Start a broker
+      # Run by hand rather than as service containers: the broker needs a
+      # configuration file mounted to listen to anything, and a service
+      # container cannot be given a volume.
+      - name: Start a broker and a Vault
         run: |
           printf 'listener 1883\nallow_anonymous true\nmax_queued_messages 10000\n' \
             > /tmp/mosquitto.conf
-          docker run -d --name mqttw-broker -p 1883:1883 \
+          docker run -d --name mqttw-broker -p 18830:1883 \
             -v /tmp/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro \
             eclipse-mosquitto:2.0
+          docker run -d --name mqttw-vault -p 8300:8300 --cap-add=IPC_LOCK \
+            -e VAULT_DEV_ROOT_TOKEN_ID=mqttw-test-root \
+            -e VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8300 \
+            hashicorp/vault:1.18 server -dev
           for i in $(seq 1 30); do
-            if timeout 1 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/1883' 2>/dev/null; then
-              echo "the broker is listening"; exit 0
+            if timeout 1 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/18830' 2>/dev/null \
+               && curl -fsS http://127.0.0.1:8300/v1/sys/health > /dev/null; then
+              echo "both are listening"; exit 0
             fi
             sleep 1
           done
-          docker logs mqttw-broker
+          docker logs mqttw-broker; docker logs mqttw-vault
           exit 1
+
+      # GITHUB_ENV wants NAME=value, and the script prints shell `export`
+      # lines, which is the right thing for a person at a terminal.
+      - name: Put the test secrets in Vault
+        run: |
+          docker/seed-vault.sh --export | sed 's/^export //' >> "$GITHUB_ENV"
 
       - name: Configure
         run: |
@@ -81,9 +103,6 @@ jobs:
 
       - name: Every test, unit and integration
         run: ctest --test-dir build --output-on-failure --no-tests=error
-        env:
-          MQTTW_HOST: 127.0.0.1
-          MQTTW_PORT: 1883
 
   sanitizers:
     name: ${{ matrix.sanitizer }}
@@ -94,11 +113,13 @@ jobs:
         sanitizer: [thread, "address,undefined"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmosquitto-dev
+          sudo apt-get install -y $APT_PACKAGES
 
       # Three threads and one mutex is exactly the shape of code that passes
       # its tests for months and then goes wrong on a busier machine, so the
@@ -122,9 +143,12 @@ jobs:
     name: compiles against libmosquitto 1.4 and 1.6
     runs-on: ubuntu-latest
     steps:
+      # No submodules: the two files this compiles reach no further than
+      # include/mqttw, which is the point of where the seam is.
       - uses: actions/checkout@v4
       # The target is CentOS 7, where EPEL's libmosquitto is older than
       # anything a current runner has. Nothing is linked here: this is the
-      # check that every #if on LIBMOSQUITTO_VERSION_NUMBER is right.
+      # check that every #if on LIBMOSQUITTO_VERSION_NUMBER is right, and that
+      # no public header has started including mosquitto.h.
       - name: Check the API against the old versions
         run: scripts/check-api-compat.sh

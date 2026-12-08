@@ -23,6 +23,7 @@ enum class ErrorKind {
     Topic,        // a topic or filter that MQTT does not allow
     Payload,      // larger than Config::maxPayloadBytes, or than MQTT allows
     State,        // called on a client that was never started, or was stopped
+    Credentials,  // the broker's password could not be fetched from Vault
     Unsupported,  // the MQTT library underneath cannot do this (no TLS, too old)
     Backend       // the MQTT library underneath refused, and we cannot say why
 };

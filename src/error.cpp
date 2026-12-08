@@ -8,6 +8,7 @@ const char* toString(ErrorKind kind) {
         case ErrorKind::Topic:       return "topic";
         case ErrorKind::Payload:     return "payload";
         case ErrorKind::State:       return "state";
+        case ErrorKind::Credentials: return "credentials";
         case ErrorKind::Unsupported: return "unsupported";
         case ErrorKind::Backend:     return "backend";
     }

@@ -1,18 +1,24 @@
-# A broker to test against:
+# A broker and a Vault to test against:
 #
 #   docker compose -f docker/compose.yml up -d
-#   cmake -S . -B build -DMQTTW_INTEGRATION_TESTS=ON && cmake --build build
-#   ctest --test-dir build -L integration -V
+#   docker/seed-vault.sh                        # the secrets the tests look for
+#   cmake -S . -B build -DMQTTW_INTEGRATION_TESTS=ON && cmake --build build -j
+#   ctest --test-dir build -L integration --output-on-failure
 #   docker compose -f docker/compose.yml down
 #
 # Nothing is persisted: every run starts with a broker that has never seen a
-# retained message or a session, which is what makes the integration tests
-# repeatable.
+# retained message and a Vault with nothing in it, which is what makes the
+# integration tests repeatable.
+#
+# The ports are deliberately not the usual ones. 1883 and 8200 are very often
+# already taken on a developer's machine - by the broker or the Vault of
+# another project - and a test suite that quietly talks to those is worse than
+# one that does not run. Both are bound to 127.0.0.1 only.
 services:
   broker:
     image: eclipse-mosquitto:2.0
     ports:
-      - "1883:1883"
+      - "127.0.0.1:18830:1883"
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
     healthcheck:
@@ -20,3 +26,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # Development mode: in memory, unsealed, one root token, no TLS. Right for a
+  # container bound to localhost and wrong for anything else.
+  vault:
+    image: hashicorp/vault:1.18
+    command: server -dev
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: mqttw-test-root
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8300
+    ports:
+      - "127.0.0.1:8300:8300"
