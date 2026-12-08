@@ -1,0 +1,15 @@
+# build trees
+build/
+build-*/
+cmake-build-*/
+
+# the cached libmosquitto headers of scripts/check-api-compat.sh
+.compat-cache/
+
+# editors and tooling
+.idea/
+.vscode/
+.cache/
+compile_commands.json
+*.swp
+*~

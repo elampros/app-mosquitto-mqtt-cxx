@@ -1,0 +1,22 @@
+# A broker to test against:
+#
+#   docker compose -f docker/compose.yml up -d
+#   cmake -S . -B build -DMQTTW_INTEGRATION_TESTS=ON && cmake --build build
+#   ctest --test-dir build -L integration -V
+#   docker compose -f docker/compose.yml down
+#
+# Nothing is persisted: every run starts with a broker that has never seen a
+# retained message or a session, which is what makes the integration tests
+# repeatable.
+services:
+  broker:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3"]
+      interval: 5s
+      timeout: 5s
+      retries: 5

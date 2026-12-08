@@ -1,0 +1,130 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    name: ${{ matrix.compiler }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmosquitto-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DMQTTW_WERROR=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  integration:
+    name: against a broker
+    runs-on: ubuntu-latest
+    services:
+      broker:
+        image: eclipse-mosquitto:2.0
+        ports:
+          - 1883:1883
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmosquitto-dev
+
+      # The image needs a configuration file to listen to anything but
+      # localhost inside its own container, and a service container cannot be
+      # given a volume, so the broker is run by hand instead.
+      - name: Start a broker
+        run: |
+          printf 'listener 1883\nallow_anonymous true\nmax_queued_messages 10000\n' \
+            > /tmp/mosquitto.conf
+          docker run -d --name mqttw-broker -p 1883:1883 \
+            -v /tmp/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro \
+            eclipse-mosquitto:2.0
+          for i in $(seq 1 30); do
+            if timeout 1 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/1883' 2>/dev/null; then
+              echo "the broker is listening"; exit 0
+            fi
+            sleep 1
+          done
+          docker logs mqttw-broker
+          exit 1
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DMQTTW_WERROR=ON \
+            -DMQTTW_INTEGRATION_TESTS=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Every test, unit and integration
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+        env:
+          MQTTW_HOST: 127.0.0.1
+          MQTTW_PORT: 1883
+
+  sanitizers:
+    name: ${{ matrix.sanitizer }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [thread, "address,undefined"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmosquitto-dev
+
+      # Three threads and one mutex is exactly the shape of code that passes
+      # its tests for months and then goes wrong on a busier machine, so the
+      # sanitizers are not optional here.
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DMQTTW_BUILD_EXAMPLES=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer -g -O1"
+
+      - name: Build
+        run: cmake --build build -j
+
+      # ThreadSanitizer needs the address space laid out the way it expects,
+      # which recent kernels will not do by default.
+      - name: Unit tests
+        run: setarch -R ctest --test-dir build --output-on-failure --no-tests=error
+
+  old-libmosquitto:
+    name: compiles against libmosquitto 1.4 and 1.6
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The target is CentOS 7, where EPEL's libmosquitto is older than
+      # anything a current runner has. Nothing is linked here: this is the
+      # check that every #if on LIBMOSQUITTO_VERSION_NUMBER is right.
+      - name: Check the API against the old versions
+        run: scripts/check-api-compat.sh
